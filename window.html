@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <style>
-:root { color-scheme: light dark; --bg:#fbfbfa; --fg:#1d1d1f; --dim:#6e6e73; --line:#dededb; --card:#fff; --accent:#2f5fd0; --quote:#f1f0ec; --error:#b3261e; }
-@media (prefers-color-scheme: dark) { :root { --bg:#1e1e20; --fg:#ececee; --dim:#a0a0a6; --line:#3a3a3e; --card:#29292c; --accent:#8fb0ff; --quote:#2c2c30; --error:#ff9a91; } }
+:root { color-scheme: light dark; --bg:#fbfbfa; --fg:#1d1d1f; --dim:#6e6e73; --line:#dededb; --card:#fff; --accent:#2f5fd0; --quote:#f1f0ec; --error:#b3261e; --you:#2f5fd0; }
+@media (prefers-color-scheme: dark) { :root { --bg:#1e1e20; --fg:#ececee; --dim:#a0a0a6; --line:#3a3a3e; --card:#29292c; --accent:#8fb0ff; --quote:#3b3b41; --error:#ff9a91; } }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body { display: flex; flex-direction: column; background: var(--bg); color: var(--fg); font: 14px/1.5 -apple-system, sans-serif; }
@@ -16,9 +16,19 @@ p { margin: 8px 0; } ul, ol { margin: 8px 0; padding-left: 22px; }
 blockquote { margin: 8px 0; padding: 6px 10px; background: var(--quote); border-radius: 6px; color: var(--dim); }
 code { font: 12.5px ui-monospace, monospace; background: var(--quote); padding: 1px 4px; border-radius: 4px; }
 pre { background: var(--quote); padding: 10px; border-radius: 6px; overflow-x: auto; } pre code { padding: 0; background: none; }
-details { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; } summary { cursor: default; color: var(--dim); }
+details { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin-bottom: 18px; } summary { cursor: default; color: var(--dim); }
 details h3 { border: 0; padding: 0; margin: 12px 0 4px; }
-.status { color: var(--dim); } .error { color: var(--error); }
+.turn { margin: 0 0 22px; }
+.meta { text-align: center; font-size: 11px; color: var(--dim); margin: 0 0 8px; }
+.bubble { width: fit-content; max-width: 88%; padding: 8px 12px; border-radius: 16px; }
+.bubble > :first-child { margin-top: 0; } .bubble > :last-child { margin-bottom: 0; }
+.you { margin-left: auto; background: var(--you); color: #fff; border-bottom-right-radius: 5px; }
+.you blockquote { background: rgba(255, 255, 255, .16); color: inherit; font-size: 12.5px; }
+.you code { background: rgba(255, 255, 255, .2); }
+.claude { margin-top: 8px; background: var(--card); border: 1px solid var(--line); border-bottom-left-radius: 5px; }
+.status { color: var(--dim); animation: pulse 1.6s ease-in-out infinite; } .error { color: var(--error); }
+@keyframes pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .status { animation: none; } }
 form { border-top: 1px solid var(--line); background: var(--card); padding: 10px 16px 12px; }
 #about { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; color: var(--dim); margin-bottom: 8px; }
 #quote { flex: 1; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
@@ -44,8 +54,8 @@ const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&
 function inline(s) {
   // Set code spans aside first, so bold can wrap them and nothing inside them is formatted.
   const codes = [];
-  s = s.replace(/\0/g, '').replace(/(?<!`)(?:``((?:[^`]|`(?!`))+)``|`([^`]+)`)(?!`)/g,
-    (_, two, one) => '\0' + (codes.push(two ? two.trim() : one) - 1) + '\0');
+  s = s.replace(/\0/g, '').replace(/(^|[^`])(?:``((?:[^`]|`(?!`))+)``|`([^`]+)`)(?!`)/g,
+    (_, before, two, one) => before + '\0' + (codes.push(two ? two.trim() : one) - 1) + '\0');
   return esc(s).replace(/\*\*(?=\S)(.+?)\*\*/g, '<strong>$1</strong>')
     .replace(/(^|[\s(])\*(?=\S)([^*]*[^*\s])\*(?![\w*])/g, '$1<em>$2</em>')
     .replace(/(^|[\s(])_(?=\S)([^_]*[^_\s])_(?!\w)/g, '$1<em>$2</em>')
@@ -83,10 +93,24 @@ function markdown(text) {
   endPara(); closeLists(0);
   return out.join('');
 }
+// One question and answer: you on the right, Claude on the left.
+function turn({ meta, selection, question, reply }) {
+  return '<section class="turn">' + (meta ? `<p class="meta">${esc(meta)}</p>` : '') +
+    '<div class="bubble you" role="group" aria-label="You">' + (selection ? '<blockquote>' + inline(selection) + '</blockquote>' : '') +
+    '<p>' + inline(question.trim()).replace(/\n/g, '<br>') + '</p></div>' +
+    (reply ? '<div class="bubble claude" role="group" aria-label="Claude">' + reply + '</div>' : '') + '</section>';
+}
+function renderQuestions(text) {
+  return text.replace(/^## Questions\b[^\n]*\n/m, '').split(/^(?=### Q\d+\b)/m).map(part => {
+    const m = part.match(/^### (Q\d+[^\n]*)\n+(?:> ?([^\n]*)\n+)?\*\*You:\*\* ([\s\S]*?)\n+\*\*Claude:\*\* ([\s\S]*)$/);
+    // Anything that isn't a question, such as your own notes, is shown as written.
+    return m ? turn({ meta: m[1], selection: m[2], question: m[3], reply: markdown(m[4]) }) : markdown(part);
+  }).join('');
+}
 function renderReadme(text) {
   const m = text.match(/^([\s\S]*?)^## Context\b[^\n]*\n([\s\S]*?)(?=^## |(?![\s\S]))([\s\S]*)$/m);
-  if (!m) return markdown(text);
-  return markdown(m[1]) + '<details><summary>Context</summary>' + markdown(m[2]) + '</details>' + markdown(m[3]);
+  if (!m) return renderQuestions(text);
+  return markdown(m[1]) + '<details><summary>Context</summary>' + markdown(m[2]) + '</details>' + renderQuestions(m[3]);
 }
 function showSelection() {
   $('quote').textContent = 'Page ' + state.page + (state.selection ? ': “' + state.selection.replace(/\s+/g, ' ').trim() + '”' : '');
@@ -94,8 +118,8 @@ function showSelection() {
 }
 function bottom() { $('thread').scrollTop = $('thread').scrollHeight; }
 function live(status, cls) {
-  $('live').innerHTML = (asked ? '<h3>You</h3><p>' + esc(asked).replace(/\n/g, '<br>') + '</p>' : '') + markdown(answer) +
-    (status ? `<p class="${cls}">${esc(status)}</p>` : '');
+  const reply = markdown(answer) + (status ? `<p class="${cls}">${esc(status)}</p>` : '');
+  $('live').innerHTML = asked ? turn({ selection: quoted.replace(/\s+/g, ' ').trim(), question: asked, reply }) : reply;
   bottom();
 }
 window.app = {
@@ -109,8 +133,8 @@ window.app = {
   // Sent after an answer is saved: redraw from the readme itself.
   saved(d) {
     $('saved').innerHTML = renderReadme(d.readme); asked = answer = ''; $('live').innerHTML = '';
-    const heads = $('saved').querySelectorAll('h3');
-    if (heads.length) heads[heads.length - 1].scrollIntoView(); else bottom();
+    const turns = $('saved').querySelectorAll('.turn');
+    if (turns.length) turns[turns.length - 1].scrollIntoView(); else bottom();
   },
   event(e) {
     if (e.type === 'status') live(e.text, 'status');
