@@ -87,3 +87,7 @@ Run the tests, which use a stand-in for Claude:
 ```bash
 /usr/bin/python3 test_ask_core.py
 ```
+
+## License
+
+[MIT](LICENSE)
