@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+:root { color-scheme: light dark; --bg:#fbfbfa; --fg:#1d1d1f; --dim:#6e6e73; --line:#dededb; --card:#fff; --accent:#2f5fd0; --quote:#f1f0ec; --error:#b3261e; }
+@media (prefers-color-scheme: dark) { :root { --bg:#1e1e20; --fg:#ececee; --dim:#a0a0a6; --line:#3a3a3e; --card:#29292c; --accent:#8fb0ff; --quote:#2c2c30; --error:#ff9a91; } }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: var(--bg); color: var(--fg); font: 14px/1.5 -apple-system, sans-serif; }
+#thread { flex: 1; overflow-y: auto; padding: 14px 16px; overflow-wrap: anywhere; }
+h1 { font-size: 16px; margin: 0 0 8px; } h2 { font-size: 13px; color: var(--dim); margin: 18px 0 6px; }
+h3 { font-size: 13px; margin: 20px 0 6px; padding-top: 12px; border-top: 1px solid var(--line); } h4 { font-size: 14px; margin: 12px 0 4px; }
+p { margin: 8px 0; } ul, ol { margin: 8px 0; padding-left: 22px; }
+blockquote { margin: 8px 0; padding: 6px 10px; background: var(--quote); border-radius: 6px; color: var(--dim); }
+code { font: 12.5px ui-monospace, monospace; background: var(--quote); padding: 1px 4px; border-radius: 4px; }
+pre { background: var(--quote); padding: 10px; border-radius: 6px; overflow-x: auto; } pre code { padding: 0; background: none; }
+details { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; } summary { cursor: default; color: var(--dim); }
+details h3 { border: 0; padding: 0; margin: 12px 0 4px; }
+.status { color: var(--dim); } .error { color: var(--error); }
+form { border-top: 1px solid var(--line); background: var(--card); padding: 10px 16px 12px; }
+#about { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; color: var(--dim); margin-bottom: 8px; }
+#quote { flex: 1; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+textarea { width: 100%; resize: none; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+button { font: inherit; font-size: 12px; border: 0; background: none; color: var(--accent); padding: 0; }
+footer { display: flex; justify-content: space-between; margin-top: 6px; font-size: 12px; color: var(--dim); }
+</style>
+</head>
+<body>
+<div id="thread"><div id="saved"></div><div id="live" aria-live="polite"></div></div>
+<form id="form">
+  <div id="about"><span id="quote"></span><button type="button" id="clear" hidden>Clear</button></div>
+  <textarea id="input" rows="2" aria-label="Your question"></textarea>
+  <footer><span>Return to ask, Esc to close</span><button type="button" id="open">Open readme</button></footer>
+</form>
+<script>
+const $ = id => document.getElementById(id);
+const send = m => window.webkit.messageHandlers.app.postMessage(m);
+let state = { page: 1, selection: '' }, busy = false, asked = '', answer = '', quoted = '';
+
+const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+function inline(s) {
+  // Set code spans aside first, so bold can wrap them and nothing inside them is formatted.
+  const codes = [];
+  s = s.replace(/\0/g, '').replace(/(?<!`)(?:``((?:[^`]|`(?!`))+)``|`([^`]+)`)(?!`)/g,
+    (_, two, one) => '\0' + (codes.push(two ? two.trim() : one) - 1) + '\0');
+  return esc(s).replace(/\*\*(?=\S)(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[\s(])\*(?=\S)([^*]*[^*\s])\*(?![\w*])/g, '$1<em>$2</em>')
+    .replace(/(^|[\s(])_(?=\S)([^_]*[^_\s])_(?!\w)/g, '$1<em>$2</em>')
+    .replace(/\0(\d+)\0/g, (_, n) => '<code>' + esc(codes[n]) + '</code>');
+}
+function markdown(text) {
+  const lines = text.split('\n'), out = [], lists = [];
+  let para = [];
+  const endPara = () => { if (para.length) out.push('<p>' + inline(para.join(' ')) + '</p>'); para = []; };
+  const closeLists = depth => { while (lists.length > depth) out.push('</li></' + lists.pop().tag + '>'); };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    let m;
+    if (/^\s*```/.test(line)) {
+      endPara(); closeLists(0);
+      const code = [];
+      while (++i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i]);
+      out.push('<pre><code>' + esc(code.join('\n')) + '</code></pre>');
+    } else if (!line.trim()) { endPara(); if (!/^\s*([-*+]|\d+[.)])\s|^\s{2,}\S/.test(lines[i + 1] || '')) closeLists(0); }
+    else if (m = line.match(/^(#{1,6})\s+(.*)/)) { endPara(); closeLists(0); const n = Math.min(m[1].length, 4); out.push(`<h${n}>${inline(m[2])}</h${n}>`); }
+    else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { endPara(); closeLists(0); }
+    else if (m = line.match(/^>\s?(.*)/)) { endPara(); closeLists(0); out.push('<blockquote>' + inline(m[1]) + '</blockquote>'); }
+    else if (m = line.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)/)) {
+      endPara();
+      const indent = m[1].length, tag = /\d/.test(m[2]) ? 'ol' : 'ul';
+      while (lists.length && lists[lists.length - 1].indent > indent) closeLists(lists.length - 1);
+      const top = lists[lists.length - 1];
+      if (top && indent < top.indent + 2 && top.tag === tag) out.push('</li><li>');
+      else { if (top && indent < top.indent + 2) closeLists(lists.length - 1); lists.push({ indent, tag }); out.push(`<${tag}${tag === 'ol' ? ` start="${parseInt(m[2], 10)}"` : ''}><li>`); }
+      out.push(inline(m[3]));
+    }
+    else if (lists.length) out.push(' ' + inline(line.trim()));
+    else para.push(line.trim());
+  }
+  endPara(); closeLists(0);
+  return out.join('');
+}
+function renderReadme(text) {
+  const m = text.match(/^([\s\S]*?)^## Context\b[^\n]*\n([\s\S]*?)(?=^## |(?![\s\S]))([\s\S]*)$/m);
+  if (!m) return markdown(text);
+  return markdown(m[1]) + '<details><summary>Context</summary>' + markdown(m[2]) + '</details>' + markdown(m[3]);
+}
+function showSelection() {
+  $('quote').textContent = 'Page ' + state.page + (state.selection ? ': “' + state.selection.replace(/\s+/g, ' ').trim() + '”' : '');
+  $('clear').hidden = !state.selection;
+}
+function bottom() { $('thread').scrollTop = $('thread').scrollHeight; }
+function live(status, cls) {
+  $('live').innerHTML = (asked ? '<h3>You</h3><p>' + esc(asked).replace(/\n/g, '<br>') + '</p>' : '') + markdown(answer) +
+    (status ? `<p class="${cls}">${esc(status)}</p>` : '');
+  bottom();
+}
+window.app = {
+  // Sent when the window opens, or the shortcut is pressed again for this PDF.
+  load(d) {
+    state = { page: d.page, selection: d.selection };
+    if (!busy) { $('saved').innerHTML = renderReadme(d.readme); asked = answer = ''; live(); }
+    $('input').placeholder = d.readme ? 'Ask about this, or follow up' : 'Ask about this';
+    showSelection(); $('input').focus();
+  },
+  // Sent after an answer is saved: redraw from the readme itself.
+  saved(d) {
+    $('saved').innerHTML = renderReadme(d.readme); asked = answer = ''; $('live').innerHTML = '';
+    const heads = $('saved').querySelectorAll('h3');
+    if (heads.length) heads[heads.length - 1].scrollIntoView(); else bottom();
+  },
+  event(e) {
+    if (e.type === 'status') live(e.text, 'status');
+    if (e.type === 'delta') { answer += e.text; live(); }
+    if (e.type === 'done') busy = false;
+    if (e.type === 'error') { busy = false; live(e.text, 'error'); if (!$('input').value) $('input').value = asked; if (!state.selection) { state.selection = quoted; showSelection(); } }
+  }
+};
+$('form').onsubmit = e => {
+  e.preventDefault();
+  const q = $('input').value.trim();
+  if (!q || busy) return;
+  busy = true; asked = q; quoted = state.selection; answer = ''; $('input').value = '';
+  send({ ask: q, page: state.page, selection: state.selection });
+  state.selection = ''; showSelection(); live('Starting…', 'status');
+};
+$('input').onkeydown = e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('form').requestSubmit(); }
+};
+document.onkeydown = e => { if (e.key === 'Escape' && !e.isComposing) send({ close: true }); };
+$('clear').onclick = () => { state.selection = ''; showSelection(); $('input').focus(); };
+$('open').onclick = () => send({ open: true });
+</script>
+</body>
+</html>
